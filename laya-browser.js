@@ -107,9 +107,37 @@ async function fetchParts(entry,onProgress) {
   if(offset!==entry.size) throw new Error("Laya 모델 다운로드가 완료되지 않았습니다.");
   return output;
 }
+async function prepareWasmIsolation() {
+  if (!("serviceWorker" in navigator)) return false;
+  try {
+    const scriptURL = new URL("./coi-sw.js", import.meta.url);
+    const scopeURL = new URL("./", import.meta.url);
+    await navigator.serviceWorker.register(scriptURL, { scope: scopeURL.pathname });
+    await navigator.serviceWorker.ready;
+
+    if (!window.crossOriginIsolated) {
+      let alreadyReloaded = false;
+      try { alreadyReloaded = sessionStorage.getItem("verbos-laya-coi-reload") === "1"; } catch {}
+      if (!alreadyReloaded) {
+        try { sessionStorage.setItem("verbos-laya-coi-reload", "1"); } catch {}
+        setLayaStatus("빠른 추론 모드 준비 중 · 페이지 새로고침…", "var(--muted)");
+        window.location.reload();
+        throw new Error("빠른 추론 모드로 전환 중입니다. 페이지가 다시 열리면 실행을 눌러 주세요.");
+      }
+    } else {
+      try { sessionStorage.removeItem("verbos-laya-coi-reload"); } catch {}
+    }
+  } catch (error) {
+    if (String(error?.message || error).includes("전환 중입니다")) throw error;
+    console.warn("[VERBOS-LAYA] Threaded WASM setup unavailable; using single-thread fallback.", error);
+  }
+  return !!window.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined";
+}
 async function loadLaya(){
   if(engine)return engine;if(enginePromise)return enginePromise;
   enginePromise=(async()=>{
+    setLayaStatus("빠른 추론 환경 확인 중…","var(--muted)");
+    const threadedWasm = await prepareWasmIsolation();
     setLayaStatus("실제 Laya 모듈 불러오는 중…","var(--muted)");
     const [ort,tokenizerModule,core]=await Promise.all([
       import(RUNTIME_BASE+"vendor/ort.min.mjs"),
@@ -120,7 +148,8 @@ async function loadLaya(){
       import(RUNTIME_BASE+"vendor/tokenizers.min.mjs"),
       import(RUNTIME_BASE+"laya-core.js")
     ]));
-    ort.env.wasm.wasmPaths=RUNTIME_BASE+"vendor/";ort.env.wasm.numThreads=1;
+    ort.env.wasm.wasmPaths=RUNTIME_BASE+"vendor/";
+    ort.env.wasm.numThreads=threadedWasm?Math.max(2,Math.min(4,navigator.hardwareConcurrency||4)):1;
     setLayaStatus(localModelFiles ? "선택한 폴더에서 모델 정보 확인 중…" : "모델 정보 확인 중…","var(--muted)");
     const manifest=await fetchJson("manifest.json");
     const variant=manifest.variants?.q8e8||Object.values(manifest.variants||{})[0];
@@ -133,7 +162,7 @@ async function loadLaya(){
     setLayaStatus("브라우저 추론 엔진 준비 중…","var(--muted)");
     const session=await ort.InferenceSession.create(graph,{executionProviders:["wasm"],graphOptimizationLevel:"all",externalData:[{path:variant.data.name,data:weights}]});
     engine=new core.Laya(ort,session,tokenizer,cfg);
-    setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · CPU 추론","var(--green)");
+    setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · WASM "+(threadedWasm?ort.env.wasm.numThreads+"스레드":"단일 스레드"),"var(--green)");
     return engine;
   })().catch(error=>{
     enginePromise=null;setLayaStatus("Laya 로드 실패","var(--red)");
