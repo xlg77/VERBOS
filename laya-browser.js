@@ -2,7 +2,7 @@
 // Supports both the hosted model and a model folder already downloaded to the user's PC.
 const MODEL_BASE = "https://huggingface.co/VishalMysore/layaForWeb/resolve/main/";
 const RUNTIME_BASE = "https://vishalmysore.github.io/layaForWeb/";
-let enginePromise = null, engine = null, localModelFiles = null;
+let enginePromise = null, engine = null, localModelFiles = null, wasmThreadCount = 1;
 
 function setLayaStatus(message, color) {
   const el = document.querySelector("#layaStatus");
@@ -149,7 +149,8 @@ async function loadLaya(){
       import(RUNTIME_BASE+"laya-core.js")
     ]));
     ort.env.wasm.wasmPaths=RUNTIME_BASE+"vendor/";
-    ort.env.wasm.numThreads=threadedWasm?Math.max(2,Math.min(4,navigator.hardwareConcurrency||4)):1;
+    wasmThreadCount=threadedWasm?Math.max(2,Math.min(4,navigator.hardwareConcurrency||4)):1;
+    ort.env.wasm.numThreads=wasmThreadCount;
     setLayaStatus(localModelFiles ? "선택한 폴더에서 모델 정보 확인 중…" : "모델 정보 확인 중…","var(--muted)");
     const manifest=await fetchJson("manifest.json");
     const variant=manifest.variants?.q8e8||Object.values(manifest.variants||{})[0];
@@ -178,6 +179,6 @@ window.VERBOS_LAYA_PREDICT=async(state,questions)=>{
   const model=await loadLaya();
   setLayaStatus("Laya 판단 실행 중…","var(--muted)");
   const result=await model.systemOne(state,questions);
-  setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · CPU 추론","var(--green)");
+  setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · WASM "+wasmThreadCount+"스레드","var(--green)");
   return result;
 };
