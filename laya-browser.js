@@ -2,7 +2,7 @@
 // Supports both the hosted model and a model folder already downloaded to the user's PC.
 const MODEL_BASE = "https://huggingface.co/VishalMysore/layaForWeb/resolve/main/";
 const RUNTIME_BASE = "https://vishalmysore.github.io/layaForWeb/";
-let enginePromise = null, engine = null, localModelFiles = null, wasmThreadCount = 1;
+let enginePromise = null, engine = null, localModelFiles = null, wasmThreadCount = 1, layaBackendLabel = "WASM q8e8";
 
 function setLayaStatus(message, color) {
   const el = document.querySelector("#layaStatus");
@@ -133,11 +133,19 @@ async function prepareWasmIsolation() {
   }
   return !!window.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined";
 }
+async function hasLayaWebGPU(){
+  try {
+    if(!navigator.gpu) return false;
+    const adapter=await navigator.gpu.requestAdapter();
+    return !!adapter;
+  } catch { return false; }
+}
 async function loadLaya(){
   if(engine)return engine;if(enginePromise)return enginePromise;
   enginePromise=(async()=>{
     setLayaStatus("빠른 추론 환경 확인 중…","var(--muted)");
     const threadedWasm = await prepareWasmIsolation();
+    const gpuAvailable = await hasLayaWebGPU();
     setLayaStatus("실제 Laya 모듈 불러오는 중…","var(--muted)");
     const [ort,tokenizerModule,core]=await Promise.all([
       import(RUNTIME_BASE+"vendor/ort.min.mjs"),
@@ -153,17 +161,50 @@ async function loadLaya(){
     ort.env.wasm.numThreads=wasmThreadCount;
     setLayaStatus(localModelFiles ? "선택한 폴더에서 모델 정보 확인 중…" : "모델 정보 확인 중…","var(--muted)");
     const manifest=await fetchJson("manifest.json");
-    const variant=manifest.variants?.q8e8||Object.values(manifest.variants||{})[0];
-    if(!variant)throw new Error("manifest.json에서 사용 가능한 Laya 모델을 찾지 못했습니다.");
+    const variants=manifest.variants||{};
+    if(!Object.keys(variants).length)throw new Error("manifest.json에서 사용 가능한 Laya 모델을 찾지 못했습니다.");
+
+    // q4e8 is the only upstream browser build with WebGPU MatMulNBits support.
+    // Prefer a local q8e8 model when that is all the user selected locally.
+    let variantKey=(gpuAvailable&&variants.q4e8)?"q4e8":(variants.q8e8?"q8e8":Object.keys(variants)[0]);
+    if(localModelFiles&&variantKey==="q4e8"&&!findLocalFile(variants.q4e8.onnx)&&findLocalFile(variants.q8e8?.onnx)) variantKey="q8e8";
+    let variant=variants[variantKey];
+    if(!variant)throw new Error("선택한 Laya 모델 구성을 찾지 못했습니다.");
+
     const [tj,tc,cfg]=await Promise.all(["tokenizer.json","tokenizer_config.json","rl_agent_config.json"].map(fetchJson));
     const tokenizer=new tokenizerModule.Tokenizer(tj,tc);
-    const graph=await fetchBytes(MODEL_BASE+variant.onnx,null,variant.onnx);
-    setLayaStatus("Laya 가중치 준비 중…","var(--muted)");
-    const weights=await fetchParts(variant.data,(got,total)=>setLayaStatus((localModelFiles?"로컬 모델 읽는 중… ":"모델 다운로드 중… ")+(total?Math.floor(got/total*100):0)+"%","var(--muted)"));
-    setLayaStatus("브라우저 추론 엔진 준비 중…","var(--muted)");
-    const session=await ort.InferenceSession.create(graph,{executionProviders:["wasm"],graphOptimizationLevel:"all",externalData:[{path:variant.data.name,data:weights}]});
+    const loadGraphAndWeights=async(v)=>{
+      const graph=await fetchBytes(MODEL_BASE+v.onnx,null,v.onnx);
+      setLayaStatus("Laya 가중치 준비 중…","var(--muted)");
+      const weights=await fetchParts(v.data,(got,total)=>setLayaStatus((localModelFiles?"로컬 모델 읽는 중… ":"모델 다운로드 중… ")+(total?Math.floor(got/total*100):0)+"%","var(--muted)"));
+      return {graph,weights};
+    };
+
+    let backend=(variantKey==="q4e8"&&gpuAvailable)?"WebGPU":"WASM";
+    let modelFiles=await loadGraphAndWeights(variant);
+    setLayaStatus(backend==="WebGPU"?"GPU 추론 엔진 준비 중…":"브라우저 추론 엔진 준비 중…","var(--muted)");
+    let session;
+    try {
+      session=await ort.InferenceSession.create(modelFiles.graph,{
+        executionProviders:backend==="WebGPU"?["webgpu","wasm"]:["wasm"],
+        graphOptimizationLevel:"all",
+        externalData:[{path:variant.data.name,data:modelFiles.weights}]
+      });
+    } catch(error) {
+      if(backend!=="WebGPU"||!variants.q8e8) throw error;
+      console.warn("[VERBOS-LAYA] WebGPU session failed; falling back to q8e8 WASM.",error);
+      setLayaStatus("GPU 호환성 확인 실패 · 정확도 우선 CPU 모델로 전환 중…","var(--muted)");
+      variantKey="q8e8";variant=variants.q8e8;backend="WASM";
+      modelFiles=await loadGraphAndWeights(variant);
+      session=await ort.InferenceSession.create(modelFiles.graph,{
+        executionProviders:["wasm"],
+        graphOptimizationLevel:"all",
+        externalData:[{path:variant.data.name,data:modelFiles.weights}]
+      });
+    }
     engine=new core.Laya(ort,session,tokenizer,cfg);
-    setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · WASM "+(threadedWasm?ort.env.wasm.numThreads+"스레드":"단일 스레드"),"var(--green)");
+    layaBackendLabel=backend+" "+variantKey+(backend==="WASM"?" · "+wasmThreadCount+"스레드":"");
+    setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · "+layaBackendLabel,"var(--green)");
     return engine;
   })().catch(error=>{
     enginePromise=null;setLayaStatus("Laya 로드 실패","var(--red)");
@@ -179,6 +220,6 @@ window.VERBOS_LAYA_PREDICT=async(state,questions)=>{
   const model=await loadLaya();
   setLayaStatus("Laya 판단 실행 중…","var(--muted)");
   const result=await model.systemOne(state,questions);
-  setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · WASM "+wasmThreadCount+"스레드","var(--green)");
+  setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · "+layaBackendLabel,"var(--green)");
   return result;
 };
