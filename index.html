@@ -51,6 +51,54 @@ body.has-screen-fs{overflow:hidden}
 .code{height:100%;min-height:0;min-width:0;resize:none;overflow:auto;font:13px/22px ui-monospace,Consolas,monospace;padding-top:13px}
 .console{overflow:auto;max-height:360px;overflow-wrap:anywhere}
 @media(max-width:650px){.editarea{height:360px}}
+
+/* VERBOS UI refinement */
+:root{--bg:#0b1424;--panel:#13233b;--panel2:#0e1b30;--line:#2a4162;--text:#edf4ff;--muted:#9aacc8;--cyan:#73e5dc;--blue:#82b2ff}
+body{background:radial-gradient(ellipse at 50% -15%,#25436c 0,transparent 48%),linear-gradient(180deg,#0b1424,#0a1220);letter-spacing:.005em}
+header{height:auto;min-height:72px;padding:10px clamp(12px,2vw,28px);gap:16px;flex-wrap:wrap;background:rgba(9,19,36,.94);backdrop-filter:blur(14px)}
+.brand{flex:0 0 auto}.logo{box-shadow:0 5px 18px #5e9eff35}
+.actions{flex:1;justify-content:flex-end;flex-wrap:wrap;gap:7px}
+.actions button,#lang{min-height:36px}
+.actions .status{padding:5px 8px;border-radius:7px;background:#132640;border:1px solid #2a4162}
+#layaStatus{white-space:nowrap}
+button{transition:background .16s,border-color .16s,transform .16s}
+button:hover{transform:translateY(-1px)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button.primary{box-shadow:0 5px 18px #55c9d055}
+main{max-width:1720px;padding:20px clamp(10px,1.5vw,24px);grid-template-columns:minmax(190px,225px) minmax(420px,1fr) minmax(285px,340px);gap:16px;align-items:start}
+.panel{background:linear-gradient(155deg,rgba(22,39,64,.98),rgba(14,27,47,.98));border-color:#2a4162;border-radius:14px;box-shadow:0 8px 24px #02081724}
+.head{min-height:43px;padding:11px 15px;background:rgba(30,52,82,.25);letter-spacing:.035em}
+.left,.center,.right{gap:15px}
+.files{padding:13px}.file{border:1px solid #2a4162;background:#1a3151}
+.examples{padding:11px;grid-template-columns:1fr;gap:6px}
+.examples button{background:#152945;border-color:#293f5f;text-align:left;padding:8px 10px}
+.examples button:hover{background:#203b60}
+.editor{border-color:#36547b}
+.toolbar{min-height:42px;align-items:center;background:#142642;padding:9px 15px}
+.editarea{background:#091629}
+.code{color:#e5efff;caret-color:var(--cyan);padding:15px 17px}
+.gutter{background:#0b192c;color:#6681a7}
+.tip{background:#12223a;padding:9px 15px}
+.outputs{gap:14px}.console{background:rgba(7,17,32,.34);padding:14px;line-height:1.75}
+.stat{background:linear-gradient(145deg,#10223b,#0c192d);border-color:#2a4162;padding:12px}
+.stat strong{font-size:22px;letter-spacing:-.03em}
+.search{padding:12px;gap:8px}
+.search input,.search select{background:#0b192d;border-color:#30496b;padding:9px 10px}
+.verbs{height:360px;padding:0 10px 12px}
+.verb{padding:9px 10px;border-radius:7px;border:0;margin:2px 0}
+.verb:hover{background:#1b3455}
+#layaStatus+div{padding:8px 10px!important;border:1px solid #2c4567;border-radius:10px;background:#102039}
+#layaStatus+div button{background:#1b3455;border-color:#42618a;font-size:12px}
+#layaStatus+div small{color:var(--muted)!important}
+#screen{min-height:90px}
+#screenpanel .screen{padding:16px}
+#screenpanel .head{background:#142642}
+#vfiles{padding:10px 13px}
+.importbtn,.fsbtn{font-weight:650;text-decoration:none}
+.importbtn:hover,.fsbtn:hover{color:#fff}
+@media(max-width:1180px){main{grid-template-columns:190px minmax(0,1fr)}.right{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr)}.right .panel:last-child{grid-column:auto}}
+@media(max-width:760px){header{align-items:flex-start}.brand{width:100%}.actions{justify-content:flex-start;width:100%}.actions .status{display:inline-flex}.actions button{font-size:12px;padding:7px 9px}main{display:flex;flex-direction:column;padding:10px;gap:12px}.left,.center,.right{width:100%}.left{display:grid;grid-template-columns:1fr 1fr}.left .panel:last-child{grid-column:1/-1}.center{display:flex}.right{display:flex}.outputs{grid-template-columns:1fr}.verbs{height:250px}.editarea{height:360px}.gutter{display:none}}
+@media(max-width:440px){.left{display:flex}.actions{gap:6px}.actions .status{font-size:10px;margin:0}.actions button{flex:1}.actions #run{flex:0 0 auto}.brand small{font-size:9px}.head{padding:10px 12px}.examples{grid-template-columns:1fr 1fr}.examples button{font-size:11px;min-height:42px}.stats{gap:7px;padding:10px}.stat{padding:9px}.stat strong{font-size:19px}}
 </style></head>
 <body>
 <header><div class="brand"><div class="logo">V</div><div>VERBOS<small>VERB-DRIVEN PROGRAMMING LANGUAGE · v1.0 (10,863 EXECUTABLE VERBS)</small></div></div>
