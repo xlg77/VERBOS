@@ -9,6 +9,11 @@ function setLayaStatus(message, color) {
   if (el) { el.textContent = "● " + message; if (color) el.style.color = color; }
 }
 function installLocalModelPicker() {
+  const connectButton = document.querySelector("#layaCheck");
+  if (connectButton) {
+    connectButton.textContent = "Laya 자동 다운로드 및 연결";
+    connectButton.title = "처음 한 번 모델을 다운로드합니다. 이후에는 브라우저 캐시를 재사용합니다.";
+  }
   if (document.querySelector("#verbosLayaFolderInput")) return;
   const status = document.querySelector("#layaStatus");
   if (!status) return;
@@ -16,7 +21,7 @@ function installLocalModelPicker() {
   wrap.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px";
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "내 Laya 모델 폴더 선택";
+  button.textContent = "이미 받은 모델 폴더 사용 (선택사항)";
   button.style.cssText = "cursor:pointer;padding:7px 11px;border:1px solid var(--border,#64748b);border-radius:8px;background:var(--panel,#182235);color:inherit";
   const input = document.createElement("input");
   input.id = "verbosLayaFolderInput";
@@ -40,7 +45,10 @@ function installLocalModelPicker() {
     if (out) out.textContent = "선택한 폴더에서 manifest, tokenizer, ONNX 모델 파일을 확인한 뒤 로드합니다.";
   });
   button.addEventListener("click", () => input.click());
-  wrap.append(button, input);
+  const note = document.createElement("small");
+  note.textContent = "처음 연결할 때 모델을 자동으로 다운로드합니다(수백 MB). 다음부터는 저장된 캐시를 사용합니다.";
+  note.style.cssText = "display:block;flex-basis:100%;color:var(--muted,#94a3b8);font-size:11px;line-height:1.4";
+  wrap.append(button, input, note);
   status.insertAdjacentElement("afterend", wrap);
 }
 function findLocalFile(path) {
