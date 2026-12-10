@@ -1,12 +1,67 @@
 // Real Laya browser inference bridge for VERBOS.
+// Supports both the hosted model and a model folder already downloaded to the user's PC.
 const MODEL_BASE = "https://huggingface.co/VishalMysore/layaForWeb/resolve/main/";
 const RUNTIME_BASE = "https://vishalmysore.github.io/layaForWeb/";
-let enginePromise = null, engine = null;
+let enginePromise = null, engine = null, localModelFiles = null;
+
 function setLayaStatus(message, color) {
   const el = document.querySelector("#layaStatus");
   if (el) { el.textContent = "● " + message; if (color) el.style.color = color; }
 }
-async function fetchBytes(url, onProgress) {
+function installLocalModelPicker() {
+  if (document.querySelector("#verbosLayaFolderInput")) return;
+  const status = document.querySelector("#layaStatus");
+  if (!status) return;
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "내 Laya 모델 폴더 선택";
+  button.style.cssText = "cursor:pointer;padding:7px 11px;border:1px solid var(--border,#64748b);border-radius:8px;background:var(--panel,#182235);color:inherit";
+  const input = document.createElement("input");
+  input.id = "verbosLayaFolderInput";
+  input.type = "file";
+  input.webkitdirectory = true;
+  input.multiple = true;
+  input.hidden = true;
+  input.addEventListener("change", () => {
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    localModelFiles = new Map();
+    for (const file of files) {
+      const path = (file.webkitRelativePath || file.name).replace(/\\\\/g, "/").toLowerCase();
+      localModelFiles.set(path, file);
+      if (!localModelFiles.has(file.name.toLowerCase())) localModelFiles.set(file.name.toLowerCase(), file);
+    }
+    engine = null;
+    enginePromise = null;
+    setLayaStatus("로컬 모델 폴더 선택됨 · " + files.length + "개 파일 확인","var(--green)");
+    const out = document.querySelector("#out");
+    if (out) out.textContent = "선택한 폴더에서 manifest, tokenizer, ONNX 모델 파일을 확인한 뒤 로드합니다.";
+  });
+  button.addEventListener("click", () => input.click());
+  wrap.append(button, input);
+  status.insertAdjacentElement("afterend", wrap);
+}
+function findLocalFile(path) {
+  if (!localModelFiles) return null;
+  const normalized = String(path).replace(/\\\\/g, "/").toLowerCase().replace(/^\.\//, "");
+  if (localModelFiles.has(normalized)) return localModelFiles.get(normalized);
+  const suffix = "/" + normalized;
+  for (const [key, file] of localModelFiles) {
+    if (key.endsWith(suffix) || key === normalized.split("/").pop()) return file;
+  }
+  return null;
+}
+async function readLocalBytes(path) {
+  const file = findLocalFile(path);
+  return file ? new Uint8Array(await file.arrayBuffer()) : null;
+}
+async function fetchBytes(url, onProgress, localPath) {
+  if (localPath) {
+    const local = await readLocalBytes(localPath);
+    if (local) { if (onProgress) onProgress(local.length, local.length); return local; }
+  }
   const response = await fetch(url);
   if (!response.ok) throw new Error("파일 다운로드 실패: HTTP " + response.status + " · " + url);
   const total = Number(response.headers.get("content-length")) || 0;
@@ -16,17 +71,33 @@ async function fetchBytes(url, onProgress) {
   const out=new Uint8Array(size); let offset=0;
   for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.length;} return out;
 }
+async function fetchJson(name) {
+  const local = await readLocalBytes(name);
+  if (local) return JSON.parse(new TextDecoder().decode(local));
+  const response = await fetch(MODEL_BASE + name);
+  if (!response.ok) throw new Error(name + " 다운로드 실패: HTTP " + response.status);
+  return response.json();
+}
 async function fetchParts(entry,onProgress) {
-  let cache=null; try{cache=await caches.open("verbos-laya-"+entry.sha256.slice(0,16));}catch{}
+  let cache=null;
+  try { if (entry.sha256) cache=await caches.open("verbos-laya-"+entry.sha256.slice(0,16)); } catch {}
   const output=new Uint8Array(entry.size); let offset=0;
   for(const part of entry.parts){
-    const url=MODEL_BASE+part; let bytes=null;
-    try{const hit=cache&&await cache.match(url);if(hit)bytes=new Uint8Array(await hit.arrayBuffer());}catch{}
-    if(!bytes){bytes=await fetchBytes(url,n=>onProgress(offset+n,entry.size));try{if(cache)await cache.put(url,new Response(bytes));}catch{}}
-    if(offset+bytes.length>entry.size)throw new Error("Laya 모델 조각 크기가 올바르지 않습니다.");
-    output.set(bytes,offset);offset+=bytes.length;onProgress(offset,entry.size);
+    const local = await readLocalBytes(part);
+    let bytes = local;
+    const url=MODEL_BASE+part;
+    if(!bytes) {
+      try { const hit=cache&&await cache.match(url); if(hit) bytes=new Uint8Array(await hit.arrayBuffer()); } catch {}
+    }
+    if(!bytes) {
+      bytes=await fetchBytes(url,n=>onProgress(offset+n,entry.size));
+      try { if(cache) await cache.put(url,new Response(bytes)); } catch {}
+    }
+    if(offset+bytes.length>entry.size) throw new Error("Laya 모델 조각 크기가 올바르지 않습니다: "+part);
+    output.set(bytes,offset); offset+=bytes.length; onProgress(offset,entry.size);
   }
-  if(offset!==entry.size)throw new Error("Laya 모델 다운로드가 완료되지 않았습니다."); return output;
+  if(offset!==entry.size) throw new Error("Laya 모델 다운로드가 완료되지 않았습니다.");
+  return output;
 }
 async function loadLaya(){
   if(engine)return engine;if(enginePromise)return enginePromise;
@@ -34,25 +105,42 @@ async function loadLaya(){
     setLayaStatus("실제 Laya 모듈 불러오는 중…","var(--muted)");
     const [ort,tokenizerModule,core]=await Promise.all([
       import(RUNTIME_BASE+"vendor/ort.min.mjs"),
+      import(RUNTIME_BASE+"vendor/tokenizers.min.js"),
+      import(RUNTIME_BASE+"laya-core.js")
+    ]).catch(async () => Promise.all([
+      import(RUNTIME_BASE+"vendor/ort.min.mjs"),
       import(RUNTIME_BASE+"vendor/tokenizers.min.mjs"),
       import(RUNTIME_BASE+"laya-core.js")
-    ]);
+    ]));
     ort.env.wasm.wasmPaths=RUNTIME_BASE+"vendor/";ort.env.wasm.numThreads=1;
-    setLayaStatus("모델 정보 확인 중…","var(--muted)");
-    const mr=await fetch(MODEL_BASE+"manifest.json");if(!mr.ok)throw new Error("Laya manifest를 읽지 못했습니다: HTTP "+mr.status);
-    const manifest=await mr.json(),variant=manifest.variants.q8e8||Object.values(manifest.variants)[0];
-    if(!variant)throw new Error("사용 가능한 Laya 모델을 찾지 못했습니다.");
-    const [tj,tc,cfg]=await Promise.all(["tokenizer.json","tokenizer_config.json","rl_agent_config.json"].map(async f=>{const r=await fetch(MODEL_BASE+f);if(!r.ok)throw new Error(f+" 다운로드 실패: HTTP "+r.status);return r.json();}));
+    setLayaStatus(localModelFiles ? "선택한 폴더에서 모델 정보 확인 중…" : "모델 정보 확인 중…","var(--muted)");
+    const manifest=await fetchJson("manifest.json");
+    const variant=manifest.variants?.q8e8||Object.values(manifest.variants||{})[0];
+    if(!variant)throw new Error("manifest.json에서 사용 가능한 Laya 모델을 찾지 못했습니다.");
+    const [tj,tc,cfg]=await Promise.all(["tokenizer.json","tokenizer_config.json","rl_agent_config.json"].map(fetchJson));
     const tokenizer=new tokenizerModule.Tokenizer(tj,tc);
-    const graph=await fetchBytes(MODEL_BASE+variant.onnx);
-    setLayaStatus("Laya 모델 다운로드 중… 0%","var(--muted)");
-    const weights=await fetchParts(variant.data,(got,total)=>setLayaStatus("Laya 모델 다운로드 중… "+(total?Math.floor(got/total*100):0)+"%","var(--muted)"));
+    const graph=await fetchBytes(MODEL_BASE+variant.onnx,null,variant.onnx);
+    setLayaStatus("Laya 가중치 준비 중…","var(--muted)");
+    const weights=await fetchParts(variant.data,(got,total)=>setLayaStatus((localModelFiles?"로컬 모델 읽는 중… ":"모델 다운로드 중… ")+(total?Math.floor(got/total*100):0)+"%","var(--muted)"));
     setLayaStatus("브라우저 추론 엔진 준비 중…","var(--muted)");
     const session=await ort.InferenceSession.create(graph,{executionProviders:["wasm"],graphOptimizationLevel:"all",externalData:[{path:variant.data.name,data:weights}]});
     engine=new core.Laya(ort,session,tokenizer,cfg);
-    setLayaStatus("실제 Laya 연결됨 · 브라우저 CPU 추론","var(--green)");return engine;
-  })().catch(error=>{enginePromise=null;setLayaStatus("Laya 로드 실패","var(--red)");const out=document.querySelector("#out");if(out)out.textContent="Laya 로드 실패: "+(error?.message||error);throw error;});
+    setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · CPU 추론","var(--green)");
+    return engine;
+  })().catch(error=>{
+    enginePromise=null;setLayaStatus("Laya 로드 실패","var(--red)");
+    const out=document.querySelector("#out");
+    if(out)out.textContent="Laya 로드 실패: "+(error?.message||error)+"\\n\\n선택한 폴더에 manifest.json, tokenizer.json, tokenizer_config.json, rl_agent_config.json, ONNX 파일과 가중치 조각이 모두 있는지 확인해 주세요.";
+    throw error;
+  });
   return enginePromise;
 }
+installLocalModelPicker();
 window.VERBOS_LAYA_INIT=loadLaya;
-window.VERBOS_LAYA_PREDICT=async(state,questions)=>{const model=await loadLaya();setLayaStatus("Laya 판단 실행 중…","var(--muted)");const result=await model.systemOne(state,questions);setLayaStatus("실제 Laya 연결됨 · 브라우저 CPU 추론","var(--green)");return result;};
+window.VERBOS_LAYA_PREDICT=async(state,questions)=>{
+  const model=await loadLaya();
+  setLayaStatus("Laya 판단 실행 중…","var(--muted)");
+  const result=await model.systemOne(state,questions);
+  setLayaStatus("실제 Laya 연결됨 · "+(localModelFiles?"내 PC 모델":"브라우저 모델")+" · CPU 추론","var(--green)");
+  return result;
+};
